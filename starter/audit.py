@@ -11,7 +11,7 @@ def optimism_gap(honest_recall: float, leaky_recall: float) -> float:
     Giá trị dương nghĩa là bản chia sai theo khung (leaky) đang báo điểm ảo cao hơn thực tế.
     Ví dụ: honest_recall = 0.42, leaky_recall = 0.68 -> trả về +0.26.
     """
-    return float(honest_recall) - float(leaky_recall)
+    return float(leaky_recall) - float(honest_recall)
 
 
 def _binary_prf(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
@@ -47,7 +47,22 @@ def slice_metrics(
         Nếu day_clear có recall 0.90 (100 mẫu) và night_rain có recall 0.40 (10 mẫu), các lát cắt khác rỗng:
         overall recall gần 0.855, nhưng macro_recall = 0.65 và per_slice["night_rain"]["recall"] = 0.40.
     """
-    raise NotImplementedError("TODO CP1: slice_metrics")
+    yt = np.asarray(y_true, dtype=int).ravel()
+    ys = np.asarray(y_score, dtype=float).ravel()
+    sl = np.asarray(slice_ids, dtype=int).ravel()
+    yp = (ys >= threshold).astype(int)
+
+    overall = _binary_prf(yt, yp)
+    per_slice = {}
+    recalls = []
+    for idx, name in enumerate(SLICE_NAMES):
+        mask = sl == idx
+        metrics = _binary_prf(yt[mask], yp[mask])
+        per_slice[name] = metrics
+        if metrics["count"] > 0:
+            recalls.append(metrics["recall"])
+    macro_recall = float(np.mean(recalls)) if recalls else 0.0
+    return {"overall": overall, "per_slice": per_slice, "macro_recall": macro_recall}
 
 
 def check_scene_leakage(train_scenes: np.ndarray, val_scenes: np.ndarray) -> dict:
@@ -63,7 +78,17 @@ def check_scene_leakage(train_scenes: np.ndarray, val_scenes: np.ndarray) -> dic
         train_scenes = [10, 10, 11], val_scenes = [10, 12, 12, 13]
         -> shared_scene_count = 1, leaked_val_frames = 1, leaked_val_ratio = 0.25, has_leakage = True.
     """
-    raise NotImplementedError("TODO CP1: check_scene_leakage")
+    tr = np.asarray(train_scenes).ravel()
+    va = np.asarray(val_scenes).ravel()
+    shared = set(tr.tolist()) & set(va.tolist())
+    leaked_val_frames = int(np.sum(np.isin(va, list(shared)))) if shared else 0
+    leaked_val_ratio = float(leaked_val_frames / len(va)) if len(va) > 0 else 0.0
+    return {
+        "shared_scene_count": len(shared),
+        "leaked_val_frames": leaked_val_frames,
+        "leaked_val_ratio": leaked_val_ratio,
+        "has_leakage": bool(len(shared) > 0),
+    }
 
 
 def group_scene_split(scene_ids: np.ndarray, val_ratio: float = 0.25, seed: int = 0) -> np.ndarray:
@@ -76,4 +101,11 @@ def group_scene_split(scene_ids: np.ndarray, val_ratio: float = 0.25, seed: int 
            (nếu len(unique_scenes) == 1 thì n_val = 1; nếu len(unique_scenes) > 1 thì chặn trên n_val <= len(unique_scenes) - 1).
         4. Trả về mảng bool `val_mask` cùng chiều với `scene_ids` (True nếu mẫu thuộc cảnh kiểm định).
     """
-    raise NotImplementedError("TODO CP1: group_scene_split")
+    sc = np.asarray(scene_ids)
+    unique_scenes = np.unique(sc)
+    if len(unique_scenes) == 0:
+        return np.zeros(sc.shape, dtype=bool)
+    perm = np.random.default_rng(seed).permutation(unique_scenes)
+    n_val = max(1, int(round(len(unique_scenes) * val_ratio)))
+    n_val = 1 if len(unique_scenes) == 1 else min(n_val, len(unique_scenes) - 1)
+    return np.isin(sc, perm[:n_val]).astype(bool)
